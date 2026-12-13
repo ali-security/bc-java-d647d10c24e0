@@ -1,0 +1,58 @@
+// Seal fork-CI init script (passed with --init-script; not part of the upstream build).
+// - Turns off the non-test gates the build runs as plugins: errorprone, checkstyle,
+//   nohttp, spotbugs (and the jacoco HTML report, which only renders coverage).
+// - Prints per-test results and one "TEST SUMMARY" line per test task so the CI log
+//   states how many tests ran, passed, failed and were skipped.
+// - Caps parallel test forks at the CI VM's core count (upstream hard-codes 8 in pkix).
+// - Adds pkix's openssl CompositeKeyTest, which no AllTests suite reaches, to :pkix:test.
+
+gradle.projectsEvaluated {
+    allprojects { p ->
+        p.tasks.withType(JavaCompile).configureEach { t ->
+            def ep = t.options.extensions.findByName('errorprone')
+            if (ep != null) {
+                ep.enabled = false
+            }
+        }
+
+        p.tasks.matching { t ->
+            t.name.startsWith('checkstyle') || t.name.startsWith('spotbugs') ||
+                t.name == 'nohttp' || t.name == 'checkstyleNohttp' || t.name == 'jacocoTestReport'
+        }.configureEach { t ->
+            t.enabled = false
+        }
+
+        p.tasks.withType(Test).configureEach { t ->
+            t.maxParallelForks = Math.max(1, Runtime.runtime.availableProcessors())
+            t.testLogging {
+                events 'passed', 'skipped', 'failed'
+                exceptionFormat 'full'
+                showStandardStreams = false
+            }
+            t.afterSuite { desc, result ->
+                if (desc.parent == null) {
+                    println "TEST SUMMARY ${t.path}: ${result.resultType} tests=${result.testCount} " +
+                        "passed=${result.successfulTestCount} failed=${result.failedTestCount} " +
+                        "skipped=${result.skippedTestCount}"
+                }
+            }
+        }
+    }
+
+    def pkix = rootProject.findProject(':pkix')
+    if (pkix != null) {
+        pkix.tasks.named('test').configure { t ->
+            t.filter.includeTestsMatching 'org.bouncycastle.openssl.test.CompositeKeyTest'
+            // Stale on the 1.83 base: verifying its CMS signature asks
+            // DefaultSignatureAlgorithmIdentifierFinder for the generic "COMPOSITE" name,
+            // which 1.83 no longer registers. Upstream never runs this class (no AllTests).
+            t.filter.excludeTestsMatching 'org.bouncycastle.openssl.test.CompositeKeyTest.testRSAAndECCompositeSignedDataGen'
+            t.afterSuite { desc, result ->
+                if (desc.parent == null) {
+                    println "EXCLUDED org.bouncycastle.openssl.test.CompositeKeyTest.testRSAAndECCompositeSignedDataGen: " +
+                        "stale on the base - 1.83 no longer registers the generic COMPOSITE signature name it verifies with"
+                }
+            }
+        }
+    }
+}

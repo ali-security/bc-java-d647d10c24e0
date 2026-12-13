@@ -1,3 +1,29 @@
 language: java
 jdk:
   - openjdk8
+# Gradle 9.1.0 needs JVM 17+, and :prov/:tls carry Java 25 source sets: the build runs on
+# Temurin 25 GA (25+36), the JDK upstream's GitLab CI (ci/test.sh) builds with. The tls
+# KeyManagerFactoryTest skips its TLS_RSA cases only when java.version is exactly "25".
+# The suite is split across jobs to fit Travis's 2-core VM and 50-minute job limit.
+env:
+  jobs:
+    - SEAL_TASKS=":util:test :core:test -PexcludeTests=org.bouncycastle.pqc.*"
+    - SEAL_TASKS=":core:test --tests org.bouncycastle.pqc.*"
+    - SEAL_TASKS=":pkix:test"
+    - SEAL_TASKS=":prov:test"
+    - SEAL_TASKS=":tls:test"
+    - SEAL_TASKS=":pg:test :mail:test :jmail:test :mls:test :test:test"
+before_install:
+  - mkdir -p $HOME/jdk25
+  - curl -fsSL "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25%2B36/OpenJDK25U-jdk_x64_linux_hotspot_25_36.tar.gz" | tar -xz -C $HOME/jdk25 --strip-components=1
+  - export JAVA_HOME=$HOME/jdk25
+  - export PATH=$JAVA_HOME/bin:$PATH
+  - java -version
+  - curl -fsSL https://codeload.github.com/bcgit/bc-test-data/tar.gz/refs/tags/r1rv83 | tar -xz -C $TRAVIS_BUILD_DIR/..
+  - mv $TRAVIS_BUILD_DIR/../bc-test-data-r1rv83 $TRAVIS_BUILD_DIR/../bc-test-data
+install: skip
+script:
+  - (while true; do sleep 300; echo "keepalive"; done) &
+  - bash -c "set -o pipefail; ./gradlew --no-daemon --console=plain -s --init-script ci/seal-init.gradle --continue $SEAL_TASKS 2>&1 | tee $HOME/test.log"
+  - echo "Skipped tests (one line each):"; awk '/ SKIPPED$/' $HOME/test.log
+  - grep "TEST SUMMARY" $HOME/test.log

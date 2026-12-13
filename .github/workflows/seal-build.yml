@@ -1,0 +1,29 @@
+name: seal-build
+
+# Build-and-pack only: the test suite runs on Travis (.travis.yml). Upstream's real CI is
+# GitLab (ci/test.sh, Temurin 25); its only GitHub workflow is CodeQL static analysis.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Temurin 25 GA (25+36)
+        run: curl -fsSL -o "$RUNNER_TEMP/jdk25.tar.gz" "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25%2B36/OpenJDK25U-jdk_x64_linux_hotspot_25_36.tar.gz"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: jdkfile
+          jdkFile: ${{ runner.temp }}/jdk25.tar.gz
+          java-version: '25.0.0'
+          architecture: x64
+          cache: gradle
+      - name: Build bcpkix jar
+        run: ./gradlew --no-daemon --console=plain -s --init-script ci/seal-init.gradle :pkix:jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bcpkix-jar
+          path: pkix/build/libs/bcpkix-jdk18on-*.jar
+          if-no-files-found: error
